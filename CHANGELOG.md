@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Fixed
+
+- `jaeger_search_traces` forwarded the `tags` argument to Jaeger verbatim after only checking
+  that it parses as JSON, so a double-encoded JSON string (a string literal wrapping the tags
+  object, as some MCP client layers produce when re-parsing string arguments) passed validation
+  and failed in Jaeger with a cryptic `cannot unmarshal string into map` 400. The filter is now
+  normalized to the canonical object text, non-object JSON is rejected with a clear error, and
+  the object form (`dict[str, str]`, like the QA tools already take) is accepted directly.
+
 ## [0.6.6] — 2026-10-29
 
 ### Fixed

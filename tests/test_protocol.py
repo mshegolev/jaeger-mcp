@@ -211,6 +211,15 @@ def test_search_traces_tags_description_has_example(listed_tools: list[Any]) -> 
     assert "http.status_code" in tags_desc or "error" in tags_desc
 
 
+def test_search_traces_tags_schema_accepts_object(listed_tools: list[Any]) -> None:
+    """The tags param must accept both the string and the object form."""
+    tool = next(t for t in listed_tools if t.name == "jaeger_search_traces")
+    schema = tool.inputSchema["properties"]["tags"]
+    types = {sub.get("type") for sub in schema["anyOf"][0]["anyOf"]}
+    assert "string" in types
+    assert "object" in types
+
+
 def test_get_trace_trace_id_constraints(listed_tools: list[Any]) -> None:
     """trace_id should have minLength/maxLength documented."""
     tool = next(t for t in listed_tools if t.name == "jaeger_get_trace")
