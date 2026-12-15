@@ -25,6 +25,7 @@ loop — no thread pool overhead.
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -200,6 +201,37 @@ async def jaeger_list_operations(
         return output.fail(exc, f"listing operations for service {service!r}")
 
 
+def _normalize_tags(tags: str | dict[str, str]) -> str:
+    """Return the canonical JSON object text the Jaeger ``tags`` filter expects.
+
+    Accepts the object form the QA tools take as well as the JSON string
+    form, and unwraps one level of double encoding — some MCP client layers
+    re-parse string arguments that look like JSON, which turns a passed
+    object into a dict and a passed JSON string into a quoted string.
+    """
+    if isinstance(tags, dict):
+        parsed: Any = tags
+    else:
+        try:
+            parsed = json.loads(tags)
+        except json.JSONDecodeError as e:
+            raise ValueError(
+                f'tags must be a valid JSON string (e.g. \'{{"error":"true"}}\'), got: {tags!r}. JSON parse error: {e}'
+            ) from e
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except json.JSONDecodeError:
+                pass  # not a double-encoded object; the shape check reports it
+    if not isinstance(parsed, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()
+    ):
+        raise ValueError(
+            f'tags must be a JSON object of string key-value pairs (e.g. \'{{"error":"true"}}\'), got: {tags!r}'
+        )
+    return json.dumps(parsed, separators=(",", ":"))
+
+
 @mcp.tool(
     name="jaeger_search_traces",
     annotations={
@@ -234,14 +266,15 @@ async def jaeger_search_traces(
         ),
     ] = None,
     tags: Annotated[
-        str | None,
+        str | dict[str, str] | None,
         Field(
             default=None,
             max_length=2000,
             description=(
-                "JSON string of tag key-value pairs to filter by (optional). "
-                'Example: \'{"http.status_code":"500"}\' to find 5xx errors, '
-                'or \'{"error":"true"}\' for any error spans.'
+                "Tag key-value pairs to filter by (optional): a JSON object "
+                'like {"error":"true"}, or a JSON string of the same object '
+                "(a JSON string literal of it is also normalized). Example: "
+                '\'{"http.status_code":"500"}\' to find 5xx errors.'
             ),
         ),
     ] = None,
@@ -325,8 +358,6 @@ async def jaeger_search_traces(
         ``traces`` (list of :class:`TraceSummary`).
     """
     try:
-        import json
-
         client = await get_client()
         params: dict[str, Any] = {
             "service": service,
@@ -335,15 +366,9 @@ async def jaeger_search_traces(
         if operation:
             params["operation"] = operation
         if tags:
-            # Validate it's parseable JSON — raise ValueError with a clear message.
-            try:
-                json.loads(tags)
-            except json.JSONDecodeError as e:
-                raise ValueError(
-                    f'tags must be a valid JSON string (e.g. \'{{"error":"true"}}\'), got: {tags!r}. '
-                    f"JSON parse error: {e}"
-                ) from e
-            params["tags"] = tags
+            # Normalize to the object text Jaeger expects, with a clear
+            # ValueError for anything that cannot be one.
+            params["tags"] = _normalize_tags(tags)
         if start is not None:
             params["start"] = start
         if end is not None:

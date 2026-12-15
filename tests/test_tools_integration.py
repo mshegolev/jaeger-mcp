@@ -13,6 +13,7 @@ the business logic; ``@mcp.tool`` only registers them with FastMCP.
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -227,6 +228,42 @@ async def test_search_traces_invalid_tags_raises_tool_error() -> None:
     )
     with pytest.raises(ToolError, match="valid JSON"):
         await jaeger_search_traces(service="svc", tags="not-json")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_search_traces_normalizes_double_encoded_tags() -> None:
+    """A JSON string literal whose content is the tags object (double
+    encoding, as produced by some MCP client layers) must reach Jaeger as
+    the object text, not as a quoted string."""
+    route = respx.get(f"{BASE}/api/traces").mock(
+        return_value=httpx.Response(200, json={"data": []}),
+    )
+    await jaeger_search_traces(service="svc", tags='"{\\"error\\":\\"true\\"}"')
+    query = parse_qs(urlsplit(str(route.calls[0].request.url)).query)
+    assert query["tags"] == ['{"error":"true"}']
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_search_traces_accepts_tags_object() -> None:
+    """The object form (like the qa tools take) is accepted and serialized."""
+    route = respx.get(f"{BASE}/api/traces").mock(
+        return_value=httpx.Response(200, json={"data": []}),
+    )
+    await jaeger_search_traces(service="svc", tags={"error": "true"})
+    query = parse_qs(urlsplit(str(route.calls[0].request.url)).query)
+    assert query["tags"] == ['{"error":"true"}']
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_search_traces_rejects_non_object_tags() -> None:
+    respx.get(f"{BASE}/api/traces").mock(
+        return_value=httpx.Response(200, json={"data": []}),
+    )
+    with pytest.raises(ToolError, match="JSON object"):
+        await jaeger_search_traces(service="svc", tags='"just a string"')
 
 
 @pytest.mark.asyncio
